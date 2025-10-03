@@ -8,6 +8,7 @@ design.md
 *.so
 *.dylib
 gge
+gge-service
 gvoc
 
 # Test binary, built with `go test -c`

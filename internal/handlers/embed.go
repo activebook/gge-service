@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -19,9 +20,9 @@ type EmbeddingRequest struct {
 type EmbeddingResponse struct {
 	Text      string    `json:"text"`
 	Embedding []float32 `json:"embedding"`
-	Tokens    int       `json:"tokens,omitempty"`
-	Model     string    `json:"model"`
-	Provider  string    `json:"provider"`
+}
+type EmbeddingError struct {
+	Message string `json:"message,omitempty"`
 }
 
 // EmbeddingHandler handles embedding-related HTTP requests
@@ -56,17 +57,17 @@ func NewEmbeddingHandler() (*EmbeddingHandler, error) {
 	}, nil
 }
 
-// GenerateEmbedding handles POST /api/v1/embed
-// @Summary Generate embeddings for given text
-// @Description Generate embeddings using the configured AI provider
+// GenerateEmbedding handles POST /api/v1/sse/embed with Server-Sent Events
+// @Summary Generate embeddings for given text with real-time SSE updates
+// @Description Generate embeddings using the configured AI provider with SSE streaming
 // @Tags embeddings
 // @Accept json
-// @Produce json
-// @Param request body EmbeddingRequest true "Embedding request"
-// @Success 200 {object} EmbeddingResponse
+// @Produce text/event-stream
+// @Param request body SSEEmbeddingRequest true "SSE Embedding request"
+// @Success 200 {object} SSEEmbeddingResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
-// @Router /api/v1/embed [post]
+// @Router /api/v1/sse/embed [post]
 func (h *EmbeddingHandler) GenerateEmbedding(c *gin.Context) {
 	var req EmbeddingRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -85,20 +86,43 @@ func (h *EmbeddingHandler) GenerateEmbedding(c *gin.Context) {
 		return
 	}
 
+	// Set SSE headers
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("Access-Control-Allow-Origin", "*")
+	c.Header("Access-Control-Allow-Headers", "Cache-Control")
+
 	// Generate embedding using the AI service
 	result, err := h.embeddingService.GenerateEmbedding(c.Request.Context(), req.Text)
-
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":   "Failed to generate embedding",
-			"message": err.Error(),
-		})
+		// Send error event
+		errorEvent := EmbeddingError{
+			Message: fmt.Sprintf("Failed to generate embedding: %v", err),
+		}
+		sendSSEEvent(c, "error", errorEvent)
+		c.Writer.Flush()
 		return
 	}
 
-	// Return successful response
-	c.JSON(http.StatusOK, EmbeddingResponse{
+	// Send completion event with final result
+	completionEvent := EmbeddingResponse{
 		Text:      result.Text,
 		Embedding: result.Embedding,
-	})
+	}
+	sendSSEEvent(c, "completed", completionEvent)
+	c.Writer.Flush()
+}
+
+// sendSSEEvent sends a Server-Sent Event
+func sendSSEEvent(c *gin.Context, eventType string, data interface{}) {
+	jsonData, err := json.Marshal(data)
+	if err != nil {
+		fmt.Fprintf(c.Writer, "event: %s\n", eventType)
+		fmt.Fprintf(c.Writer, "data: %s\n\n", fmt.Sprintf("Error marshaling data: %v", err))
+		return
+	}
+
+	fmt.Fprintf(c.Writer, "event: %s\n", eventType)
+	fmt.Fprintf(c.Writer, "data: %s\n\n", jsonData)
 }

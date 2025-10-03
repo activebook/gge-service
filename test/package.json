@@ -1,0 +1,33 @@
+{
+  "name": "gge-service-tests",
+  "version": "1.0.0",
+  "description": "TypeScript test suite for GGE Service",
+  "main": "dist/test-api.js",
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node dist/test-api.js",
+    "test:health": "npm run build && node dist/test-api.js health",
+    "test:config": "npm run build && node dist/test-api.js config",
+    "test:notes": "npm run build && node dist/test-api.js notes",
+    "test:search": "npm run build && node dist/test-api.js search",
+    "test:sse": "npm run build && node dist/test-api.js sse",
+    "test:all": "npm run build && node dist/test-api.js all",
+    "dev": "tsc --watch",
+    "clean": "rm -rf dist"
+  },
+  "keywords": [
+    "testing",
+    "typescript",
+    "api-tests",
+    "sse"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "eventsource": "^4.0.0"
+  }
+}

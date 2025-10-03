@@ -21,7 +21,9 @@ func NewGoogleProvider(cfg config.EmbeddingConfig) (*GoogleProvider, error) {
 	}
 
 	ctx := context.Background()
-	client, err := genai.NewClient(ctx, nil)
+	client, err := genai.NewClient(ctx, &genai.ClientConfig{
+		APIKey: cfg.Key,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Google GenAI client: %w", err)
 	}
