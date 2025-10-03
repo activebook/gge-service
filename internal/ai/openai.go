@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/gge-service/internal/config"
@@ -240,6 +241,75 @@ func (p *OpenAIGenProvider) GenerateContentStreaming(ctx context.Context, req Ge
 	callback("", true)
 
 	return nil
+}
+
+// CallTools calls tools using OpenAI's function calling
+func (p *OpenAIGenProvider) CallTools(ctx context.Context, prompt string, tools []ToolDefinition) ([]ToolCall, error) {
+	// Convert tool definitions to OpenAI format
+	var openaiTools []openai.Tool
+	for _, tool := range tools {
+		openaiTool := openai.Tool{
+			Type: openai.ToolTypeFunction,
+			Function: &openai.FunctionDefinition{
+				Name:        tool.Name,
+				Description: tool.Description,
+				Parameters:  tool.Parameters,
+			},
+		}
+		openaiTools = append(openaiTools, openaiTool)
+	}
+
+	// Create chat completion request with tools
+	messages := []openai.ChatCompletionMessage{
+		{
+			Role:    openai.ChatMessageRoleSystem,
+			Content: p.config.System,
+		},
+		{
+			Role:    openai.ChatMessageRoleUser,
+			Content: prompt,
+		},
+	}
+
+	chatReq := openai.ChatCompletionRequest{
+		Model:       p.config.Model,
+		Messages:    messages,
+		Temperature: 1.0,
+		Tools:       openaiTools,
+		Stream:      false,
+	}
+
+	// Call OpenAI API
+	resp, err := p.client.CreateChatCompletion(ctx, chatReq)
+	if err != nil {
+		return nil, fmt.Errorf("failed to call tools with OpenAI: %w", err)
+	}
+
+	if len(resp.Choices) == 0 {
+		return nil, fmt.Errorf("no tool call response from OpenAI")
+	}
+
+	// Parse tool calls from response
+	var toolCalls []ToolCall
+	for _, choice := range resp.Choices {
+		if choice.Message.ToolCalls != nil {
+			for _, toolCall := range choice.Message.ToolCalls {
+				// Parse parameters
+				var parameters map[string]interface{}
+				if err := json.Unmarshal([]byte(toolCall.Function.Arguments), &parameters); err != nil {
+					return nil, fmt.Errorf("failed to parse tool call parameters: %w", err)
+				}
+
+				toolCalls = append(toolCalls, ToolCall{
+					Function:   toolCall.Function.Name,
+					Parameters: parameters,
+					ID:         toolCall.ID,
+				})
+			}
+		}
+	}
+
+	return toolCalls, nil
 }
 
 // GetProvider returns the provider name

@@ -163,6 +163,12 @@ func setupRoutes(router *gin.Engine) {
 		log.Fatalf("Failed to initialize embedding handler: %v", err)
 	}
 
+	// Initialize tool handler
+	toolHandler, err := handlers.NewToolHandler()
+	if err != nil {
+		log.Fatalf("Failed to initialize tool handler: %v", err)
+	}
+
 	// API v1 routes
 	v1 := router.Group("/api/v1")
 	{
@@ -195,7 +201,7 @@ func setupRoutes(router *gin.Engine) {
 		sseRoutes := v1.Group("/sse")
 		{
 			sseRoutes.GET("/gen", genHandler.GenerateContentSSE)    // Generate content with SSE
-			sseRoutes.GET("/tool", sseTool)                         // Use tool with SSE
+			sseRoutes.GET("/tool", toolHandler.CallToolsSSE)        // Use tool with SSE
 			sseRoutes.GET("/embed", embedHandler.GenerateEmbedding) // Generate embeddings with SSE
 		}
 	}

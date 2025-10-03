@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -266,4 +267,117 @@ func (s *GenService) GenerateContentStreaming(ctx context.Context, prompt string
 
 	// Call provider with streaming callback
 	return s.provider.GenerateContentStreaming(ctx, req, callback)
+}
+
+// ToolService handles tool calling operations using various providers
+type ToolService struct {
+	provider        ToolProvider
+	providerFactory *ProviderFactory
+	logger          *logger.Logger
+	config          *config.Config
+}
+
+// ToolProvider defines the interface for tool calling providers
+type ToolProvider interface {
+	// CallTools calls tools based on the given prompt
+	CallTools(ctx context.Context, prompt string, tools []ToolDefinition) ([]ToolCall, error)
+
+	// GetModel returns the model name used by this provider
+	GetModel() string
+
+	// GetProvider returns the provider name (openai, google)
+	GetProvider() string
+}
+
+// ToolDefinition represents a tool/function definition
+type ToolDefinition struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description"`
+	Parameters  map[string]interface{} `json:"parameters"`
+}
+
+// ToolCall represents a tool call response
+type ToolCall struct {
+	Function   string                 `json:"function"`
+	Parameters map[string]interface{} `json:"parameters"`
+	ID         string                 `json:"id,omitempty"`
+}
+
+// NewToolService creates a new tool service
+func NewToolService(cfg *config.Config, log *logger.Logger) (*ToolService, error) {
+	factory := NewProviderFactory(cfg)
+
+	// For now, we'll use the same provider as generation
+	// In the future, this could be a separate tool-specific provider
+	provider, err := factory.CreateGenerationProvider()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create tool provider: %w", err)
+	}
+
+	return &ToolService{
+		provider:        provider.(ToolProvider), // Type assertion - we'll need to update providers to implement ToolProvider
+		providerFactory: factory,
+		logger:          log,
+		config:          cfg,
+	}, nil
+}
+
+// CallTools calls tools based on the given prompt
+func (s *ToolService) CallTools(ctx context.Context, prompt string) ([]ToolCall, error) {
+	if prompt == "" {
+		return nil, fmt.Errorf("prompt cannot be empty")
+	}
+
+	s.logger.Infof("Calling tools using %s provider, model: %s",
+		s.provider.GetProvider(), s.provider.GetModel())
+
+	// Parse tools from config
+	tools, err := s.parseToolsFromConfig()
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse tools from config: %w", err)
+	}
+
+	if len(tools) == 0 {
+		return nil, fmt.Errorf("no tools configured")
+	}
+
+	// Call provider with tools
+	toolCalls, err := s.provider.CallTools(ctx, prompt, tools)
+	if err != nil {
+		s.logger.Errorf("Failed to call tools: %v", err)
+		return nil, fmt.Errorf("tool calling failed: %w", err)
+	}
+
+	s.logger.Infof("Successfully called %d tools", len(toolCalls))
+	return toolCalls, nil
+}
+
+// parseToolsFromConfig parses tool definitions from the config file
+func (s *ToolService) parseToolsFromConfig() ([]ToolDefinition, error) {
+	var tools []ToolDefinition
+
+	// Parse the tool JSON string from config
+	toolJSON := s.config.Agents.Tool.Tool
+	if toolJSON == "" {
+		return tools, nil // No tools configured
+	}
+
+	// Parse the JSON structure
+	var toolConfig struct {
+		Functions []ToolDefinition `json:"functions"`
+	}
+
+	if err := json.Unmarshal([]byte(toolJSON), &toolConfig); err != nil {
+		return nil, fmt.Errorf("failed to parse tool JSON: %w", err)
+	}
+
+	return toolConfig.Functions, nil
+}
+
+// GetProviderInfo returns information about the current provider
+func (s *ToolService) GetProviderInfo() map[string]interface{} {
+	return map[string]interface{}{
+		"provider": s.provider.GetProvider(),
+		"model":    s.provider.GetModel(),
+	}
 }

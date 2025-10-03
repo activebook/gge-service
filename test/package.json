@@ -12,6 +12,7 @@
     "test:search": "npm run build && node dist/test-api.js search",
     "test:embed": "npm run build && node dist/test-api.js embed",
     "test:gen": "npm run build && node dist/test-api.js gen",
+    "test:tool": "npm run build && node dist/test-api.js tool",
     "test:all": "npm run build && node dist/test-api.js all",
     "dev": "tsc --watch",
     "clean": "rm -rf dist"

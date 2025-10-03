@@ -8,6 +8,93 @@ import (
 	"google.golang.org/genai"
 )
 
+// Helper function to convert OpenAI-style parameters to Google GenAI schema
+func convertToGeminiSchema(params map[string]interface{}) *genai.Schema {
+	properties := make(map[string]*genai.Schema)
+
+	// Extract properties from the parameters
+	if props, ok := params["properties"].(map[string]interface{}); ok {
+		for key, value := range props {
+			if propMap, ok := value.(map[string]interface{}); ok {
+				properties[key] = convertPropertySchema(propMap)
+			}
+		}
+	}
+
+	// Handle required fields
+	var required []string
+	if req, ok := params["required"].([]interface{}); ok {
+		for _, r := range req {
+			if s, ok := r.(string); ok {
+				required = append(required, s)
+			}
+		}
+	}
+
+	return &genai.Schema{
+		Type:       genai.TypeObject,
+		Properties: properties,
+		Required:   required,
+	}
+}
+
+// Helper function to convert a single property schema
+func convertPropertySchema(propMap map[string]interface{}) *genai.Schema {
+	schema := &genai.Schema{}
+
+	// Handle type conversion
+	if typeVal, ok := propMap["type"].(string); ok {
+		switch typeVal {
+		case "string":
+			schema.Type = genai.TypeString
+		case "integer":
+			schema.Type = genai.TypeInteger
+		case "boolean":
+			schema.Type = genai.TypeBoolean
+		case "array":
+			schema.Type = genai.TypeArray
+		case "object":
+			schema.Type = genai.TypeObject
+		default:
+			schema.Type = genai.TypeString // Default fallback
+		}
+	}
+
+	// Handle description
+	if descVal, ok := propMap["description"].(string); ok {
+		schema.Description = descVal
+	}
+
+	// Handle default value
+	if defaultVal, ok := propMap["default"]; ok {
+		schema.Default = defaultVal
+	}
+
+	// Handle enum values
+	if enumVal, ok := propMap["enum"]; ok {
+		if enumSlice, ok := enumVal.([]interface{}); ok {
+			var enumStrs []string
+			for _, e := range enumSlice {
+				if str, ok := e.(string); ok {
+					enumStrs = append(enumStrs, str)
+				}
+			}
+			schema.Enum = enumStrs
+		} else if enumStrSlice, ok := enumVal.([]string); ok {
+			schema.Enum = enumStrSlice
+		}
+	}
+
+	// Handle array items
+	if itemsVal, ok := propMap["items"]; ok {
+		if itemsMap, ok := itemsVal.(map[string]interface{}); ok {
+			schema.Items = convertPropertySchema(itemsMap)
+		}
+	}
+
+	return schema
+}
+
 // GoogleProvider implements the EmbeddingProvider interface for Google GenAI
 type GoogleProvider struct {
 	client *genai.Client
@@ -217,10 +304,11 @@ func (p *GoogleGenProvider) GenerateContentStreaming(ctx context.Context, req Ge
 
 		// Extract content from current chunk
 		if len(resp.Candidates[0].Content.Parts) > 0 {
-			chunk := fmt.Sprintf("%v", resp.Candidates[0].Content.Parts[0])
-			if chunk != "" {
-				// Call callback with chunk
-				callback(chunk, false)
+			for _, part := range resp.Candidates[0].Content.Parts {
+				if part.Text != "" {
+					// Call callback with chunk
+					callback(part.Text, false)
+				}
 			}
 		}
 	}
@@ -229,6 +317,68 @@ func (p *GoogleGenProvider) GenerateContentStreaming(ctx context.Context, req Ge
 	callback("", true)
 
 	return nil
+}
+
+// CallTools calls tools using Google GenAI's function calling
+func (p *GoogleGenProvider) CallTools(ctx context.Context, prompt string, tools []ToolDefinition) ([]ToolCall, error) {
+	// Convert all tool definitions to function declarations
+	var funcs []*genai.FunctionDeclaration
+	for _, tool := range tools {
+		funcDecl := &genai.FunctionDeclaration{
+			Name:        tool.Name,
+			Description: tool.Description,
+			Parameters:  convertToGeminiSchema(tool.Parameters),
+		}
+		funcs = append(funcs, funcDecl)
+	}
+
+	// Create single tool containing all functions
+	googleTool := &genai.Tool{
+		FunctionDeclarations: funcs,
+	}
+
+	// Create content for tool calling
+	contents := []*genai.Content{
+		genai.NewContentFromText(prompt, genai.RoleUser),
+	}
+
+	// Set default model if not specified
+	model := p.config.Model
+
+	// Configure for tool calling
+	config := &genai.GenerateContentConfig{
+		SystemInstruction: &genai.Content{Parts: []*genai.Part{{Text: p.config.System}}},
+		Temperature:       genai.Ptr(float32(1.0)),
+		Tools:             []*genai.Tool{googleTool}, // Single tool with all functions
+	}
+
+	// Call Google GenAI API
+	result, err := p.client.Models.GenerateContent(ctx, model, contents, config)
+	if err != nil {
+		return nil, fmt.Errorf("failed to call tools with Google GenAI: %w", err)
+	}
+
+	if result == nil || len(result.Candidates) == 0 {
+		return nil, fmt.Errorf("no tool call response from Google GenAI")
+	}
+
+	// Parse tool calls from response
+	var toolCalls []ToolCall
+	for _, candidate := range result.Candidates {
+		if candidate.Content != nil && candidate.Content.Parts != nil {
+			for _, part := range candidate.Content.Parts {
+				// Check if this part contains function calls
+				if part.FunctionCall != nil {
+					toolCalls = append(toolCalls, ToolCall{
+						Function:   part.FunctionCall.Name,
+						Parameters: part.FunctionCall.Args,
+					})
+				}
+			}
+		}
+	}
+
+	return toolCalls, nil
 }
 
 // GetProvider returns the provider name
