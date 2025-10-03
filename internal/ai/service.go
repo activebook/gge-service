@@ -1,0 +1,143 @@
+package ai
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/gge-service/internal/config"
+	"github.com/gge-service/pkg/logger"
+)
+
+// EmbeddingService handles embedding operations using various providers
+type EmbeddingService struct {
+	provider        EmbeddingProvider
+	providerFactory *ProviderFactory
+	logger          *logger.Logger
+}
+
+// NewEmbeddingService creates a new embedding service
+func NewEmbeddingService(cfg *config.Config, log *logger.Logger) (*EmbeddingService, error) {
+	factory := NewProviderFactory(cfg)
+
+	// Validate provider configuration
+	if err := factory.ValidateProviderConfig(cfg.Agents.Embedding.Provider); err != nil {
+		return nil, fmt.Errorf("invalid provider configuration: %w", err)
+	}
+
+	// Create provider
+	provider, err := factory.CreateEmbeddingProvider()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create embedding provider: %w", err)
+	}
+
+	return &EmbeddingService{
+		provider:        provider,
+		providerFactory: factory,
+		logger:          log,
+	}, nil
+}
+
+// GenerateEmbedding generates embeddings for the given text
+func (s *EmbeddingService) GenerateEmbedding(ctx context.Context, text string) (*EmbeddingResponse, error) {
+	if text == "" {
+		return nil, fmt.Errorf("text cannot be empty")
+	}
+
+	s.logger.Infof("Generating embedding using %s provider, model: %s",
+		s.provider.GetProvider(), s.provider.GetModel())
+
+	start := time.Now()
+
+	req := EmbeddingRequest{
+		Text: text,
+	}
+
+	resp, err := s.provider.GenerateEmbedding(ctx, req)
+	if err != nil {
+		s.logger.Errorf("Failed to generate embedding: %v", err)
+		return nil, fmt.Errorf("embedding generation failed: %w", err)
+	}
+
+	duration := time.Since(start)
+	s.logger.Infof("Embedding generated successfully in %v - dimensions: %d",
+		duration, len(resp.Embedding))
+
+	return resp, nil
+}
+
+// GenerateMultipleEmbeddings generates embeddings for multiple texts
+func (s *EmbeddingService) GenerateMultipleEmbeddings(ctx context.Context, texts []string) ([]*EmbeddingResponse, error) {
+	if len(texts) == 0 {
+		return nil, fmt.Errorf("texts cannot be empty")
+	}
+
+	s.logger.Infof("Generating embeddings for %d texts using %s provider",
+		len(texts), s.provider.GetProvider())
+
+	var responses []*EmbeddingResponse
+
+	for i, text := range texts {
+		resp, err := s.GenerateEmbedding(ctx, text)
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate embedding for text %d: %w", i, err)
+		}
+		responses = append(responses, resp)
+	}
+
+	s.logger.Infof("Successfully generated embeddings for %d texts", len(responses))
+	return responses, nil
+}
+
+// GetProviderInfo returns information about the current provider
+func (s *EmbeddingService) GetProviderInfo() map[string]interface{} {
+	return map[string]interface{}{
+		"provider":   s.provider.GetProvider(),
+		"model":      s.provider.GetModel(),
+		"dimensions": s.provider.GetDimensions(),
+	}
+}
+
+// SwitchProvider switches to a different embedding provider
+func (s *EmbeddingService) SwitchProvider(providerName string, cfg *config.Config) error {
+	s.logger.Infof("Switching embedding provider to: %s", providerName)
+
+	// Update config
+	cfg.Agents.Embedding.Provider = providerName
+
+	// Validate new provider config
+	if err := s.providerFactory.ValidateProviderConfig(providerName); err != nil {
+		return fmt.Errorf("invalid provider configuration: %w", err)
+	}
+
+	// Create new provider
+	newProvider, err := s.providerFactory.CreateEmbeddingProvider()
+	if err != nil {
+		return fmt.Errorf("failed to create new provider: %w", err)
+	}
+
+	// Switch to new provider
+	s.provider = newProvider
+	s.logger.Infof("Successfully switched to %s provider", providerName)
+
+	return nil
+}
+
+// GetAvailableProviders returns list of available providers
+func (s *EmbeddingService) GetAvailableProviders() []string {
+	return s.providerFactory.GetAvailableProviders()
+}
+
+// ValidateText checks if text is suitable for embedding
+func (s *EmbeddingService) ValidateText(text string) error {
+	if text == "" {
+		return fmt.Errorf("text cannot be empty")
+	}
+
+	// Basic length check (most providers have limits)
+	if len(text) > 8192 {
+		return fmt.Errorf("text too long (max 8192 characters)")
+	}
+
+	return nil
+}
