@@ -152,6 +152,10 @@ func corsMiddleware() gin.HandlerFunc {
 func setupRoutes(router *gin.Engine) {
 	// Initialize handlers
 	configHandler := handlers.NewConfigHandler()
+	genHandler, err := handlers.NewGenHandler()
+	if err != nil {
+		log.Fatalf("Failed to initialize generation handler: %v", err)
+	}
 
 	// Initialize embedding handler
 	embedHandler, err := handlers.NewEmbeddingHandler()
@@ -190,7 +194,7 @@ func setupRoutes(router *gin.Engine) {
 		// SSE routes for real-time updates
 		sseRoutes := v1.Group("/sse")
 		{
-			sseRoutes.GET("/gen", sseGenerate)                      // Generate content with SSE
+			sseRoutes.GET("/gen", genHandler.GenerateContentSSE)    // Generate content with SSE
 			sseRoutes.GET("/tool", sseTool)                         // Use tool with SSE
 			sseRoutes.GET("/embed", embedHandler.GenerateEmbedding) // Generate embeddings with SSE
 		}

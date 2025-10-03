@@ -141,3 +141,129 @@ func (s *EmbeddingService) ValidateText(text string) error {
 
 	return nil
 }
+
+// GenService handles content generation operations using various providers
+type GenService struct {
+	provider        GenerationProvider
+	providerFactory *ProviderFactory
+	logger          *logger.Logger
+}
+
+// NewGenService creates a new generation service
+func NewGenService(cfg *config.Config, log *logger.Logger) (*GenService, error) {
+	factory := NewProviderFactory(cfg)
+
+	// Validate provider configuration
+	if err := factory.ValidateGenerationProviderConfig(cfg.Agents.Gen.Provider); err != nil {
+		return nil, fmt.Errorf("invalid generation provider configuration: %w", err)
+	}
+
+	// Create provider
+	provider, err := factory.CreateGenerationProvider()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create generation provider: %w", err)
+	}
+
+	return &GenService{
+		provider:        provider,
+		providerFactory: factory,
+		logger:          log,
+	}, nil
+}
+
+// GenerateContent generates content for the given prompt
+func (s *GenService) GenerateContent(ctx context.Context, prompt string) (*GenerationResponse, error) {
+	if prompt == "" {
+		return nil, fmt.Errorf("prompt cannot be empty")
+	}
+
+	s.logger.Infof("Generating content using %s provider, model: %s",
+		s.provider.GetProvider(), s.provider.GetModel())
+
+	start := time.Now()
+
+	req := GenerationRequest{
+		Prompt: prompt,
+	}
+
+	resp, err := s.provider.GenerateContent(ctx, req)
+	if err != nil {
+		s.logger.Errorf("Failed to generate content: %v", err)
+		return nil, fmt.Errorf("content generation failed: %w", err)
+	}
+
+	duration := time.Since(start)
+	s.logger.Infof("Content generated successfully in %v - length: %d characters",
+		duration, len(resp.Content))
+
+	return resp, nil
+}
+
+// GetProviderInfo returns information about the current provider
+func (s *GenService) GetProviderInfo() map[string]interface{} {
+	return map[string]interface{}{
+		"provider": s.provider.GetProvider(),
+		"model":    s.provider.GetModel(),
+	}
+}
+
+// SwitchProvider switches to a different generation provider
+func (s *GenService) SwitchProvider(providerName string, cfg *config.Config) error {
+	s.logger.Infof("Switching generation provider to: %s", providerName)
+
+	// Update config
+	cfg.Agents.Gen.Provider = providerName
+
+	// Validate new provider config
+	if err := s.providerFactory.ValidateGenerationProviderConfig(providerName); err != nil {
+		return fmt.Errorf("invalid provider configuration: %w", err)
+	}
+
+	// Create new provider
+	newProvider, err := s.providerFactory.CreateGenerationProvider()
+	if err != nil {
+		return fmt.Errorf("failed to create new provider: %w", err)
+	}
+
+	// Switch to new provider
+	s.provider = newProvider
+	s.logger.Infof("Successfully switched to %s generation provider", providerName)
+
+	return nil
+}
+
+// GetAvailableProviders returns list of available providers
+func (s *GenService) GetAvailableProviders() []string {
+	return s.providerFactory.GetAvailableProviders()
+}
+
+// ValidatePrompt checks if prompt is suitable for generation
+func (s *GenService) ValidatePrompt(prompt string) error {
+	if prompt == "" {
+		return fmt.Errorf("prompt cannot be empty")
+	}
+
+	// Basic length check (most providers have limits)
+	if len(prompt) > 32000 {
+		return fmt.Errorf("prompt too long (max 32000 characters)")
+	}
+
+	return nil
+}
+
+// GenerateContentStreaming generates content with streaming callback
+func (s *GenService) GenerateContentStreaming(ctx context.Context, prompt string, callback func(content string, done bool)) error {
+	if prompt == "" {
+		return fmt.Errorf("prompt cannot be empty")
+	}
+
+	s.logger.Infof("Generating streaming content using %s provider, model: %s",
+		s.provider.GetProvider(), s.provider.GetModel())
+
+	req := GenerationRequest{
+		Prompt: prompt,
+	}
+
+	// Call provider with streaming callback
+	return s.provider.GenerateContentStreaming(ctx, req, callback)
+}

@@ -89,3 +89,160 @@ func (p *OpenAIProvider) GetDimensions() int {
 		return p.config.VectorSize // Use configured size as fallback
 	}
 }
+
+// OpenAIGenProvider implements the GenerationProvider interface for OpenAI
+type OpenAIGenProvider struct {
+	client *openai.Client
+	config config.GenConfig
+}
+
+// NewOpenAIGenProvider creates a new OpenAI generation provider
+func NewOpenAIGenProvider(cfg config.GenConfig) (*OpenAIGenProvider, error) {
+	if cfg.Key == "" {
+		return nil, fmt.Errorf("API key is required for OpenAI generation provider")
+	}
+
+	var client *openai.Client
+	if cfg.BaseURL != "" {
+		clientConfig := openai.DefaultConfig(cfg.Key)
+		clientConfig.BaseURL = cfg.BaseURL
+		client = openai.NewClientWithConfig(clientConfig)
+	} else {
+		client = openai.NewClient(cfg.Key)
+	}
+
+	return &OpenAIGenProvider{
+		client: client,
+		config: cfg,
+	}, nil
+}
+
+// GenerateContent generates content using OpenAI's API
+func (p *OpenAIGenProvider) GenerateContent(ctx context.Context, req GenerationRequest) (*GenerationResponse, error) {
+	// Create chat completion request
+	messages := []openai.ChatCompletionMessage{}
+
+	// Add system message if provided
+	if req.System != "" {
+		messages = append(messages, openai.ChatCompletionMessage{
+			Role:    openai.ChatMessageRoleSystem,
+			Content: req.System,
+		})
+	} else if p.config.System != "" {
+		messages = append(messages, openai.ChatCompletionMessage{
+			Role:    openai.ChatMessageRoleSystem,
+			Content: p.config.System,
+		})
+	}
+
+	// Add user prompt
+	messages = append(messages, openai.ChatCompletionMessage{
+		Role:    openai.ChatMessageRoleUser,
+		Content: req.Prompt,
+	})
+
+	chatReq := openai.ChatCompletionRequest{
+		Model:    p.config.Model,
+		Messages: messages,
+		Stream:   false, // We'll handle streaming in the SSE handler
+	}
+
+	// Call OpenAI API
+	resp, err := p.client.CreateChatCompletion(ctx, chatReq)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate content with OpenAI: %w", err)
+	}
+
+	if len(resp.Choices) == 0 {
+		return nil, fmt.Errorf("no content generated from OpenAI")
+	}
+
+	content := resp.Choices[0].Message.Content
+	if content == "" {
+		return nil, fmt.Errorf("empty content returned from OpenAI")
+	}
+
+	return &GenerationResponse{
+		Content: content,
+		Done:    true,
+	}, nil
+}
+
+// GetModel returns the model name
+func (p *OpenAIGenProvider) GetModel() string {
+	return p.config.Model
+}
+
+// GenerateContentStreaming generates content with streaming callback
+func (p *OpenAIGenProvider) GenerateContentStreaming(ctx context.Context, req GenerationRequest, callback func(chunk string, done bool)) error {
+	// Create chat completion request
+	messages := []openai.ChatCompletionMessage{}
+
+	// Add system message if provided
+	if req.System != "" {
+		messages = append(messages, openai.ChatCompletionMessage{
+			Role:    openai.ChatMessageRoleSystem,
+			Content: req.System,
+		})
+	} else if p.config.System != "" {
+		messages = append(messages, openai.ChatCompletionMessage{
+			Role:    openai.ChatMessageRoleSystem,
+			Content: p.config.System,
+		})
+	}
+
+	// Add user prompt
+	messages = append(messages, openai.ChatCompletionMessage{
+		Role:    openai.ChatMessageRoleUser,
+		Content: req.Prompt,
+	})
+
+	chatReq := openai.ChatCompletionRequest{
+		Model:       p.config.Model,
+		Messages:    messages,
+		Temperature: 1.0,
+		Stream:      true, // Enable streaming
+	}
+
+	// Create streaming chat completion
+	stream, err := p.client.CreateChatCompletionStream(ctx, chatReq)
+	if err != nil {
+		return fmt.Errorf("failed to create streaming chat completion: %w", err)
+	}
+	defer stream.Close()
+
+	// Process streaming response
+	for {
+		response, err := stream.Recv()
+		if err != nil {
+			if err.Error() == "EOF" {
+				// Stream ended normally
+				break
+			}
+			return fmt.Errorf("failed to receive streaming response: %w", err)
+		}
+
+		if len(response.Choices) == 0 {
+			continue
+		}
+
+		// Get content chunk
+		chunk := response.Choices[0].Delta.Content
+		if chunk == "" {
+			continue
+		}
+
+		// Invoke callback with chunk
+		callback(chunk, false)
+	}
+
+	// Invoke callback with chunk
+	callback("", true)
+
+	return nil
+}
+
+// GetProvider returns the provider name
+func (p *OpenAIGenProvider) GetProvider() string {
+	return "openai"
+}

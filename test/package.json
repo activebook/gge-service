@@ -10,7 +10,8 @@
     "test:config": "npm run build && node dist/test-api.js config",
     "test:notes": "npm run build && node dist/test-api.js notes",
     "test:search": "npm run build && node dist/test-api.js search",
-    "test:sse": "npm run build && node dist/test-api.js sse",
+    "test:embed": "npm run build && node dist/test-api.js embed",
+    "test:gen": "npm run build && node dist/test-api.js gen",
     "test:all": "npm run build && node dist/test-api.js all",
     "dev": "tsc --watch",
     "clean": "rm -rf dist"

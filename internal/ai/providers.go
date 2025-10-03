@@ -85,3 +85,68 @@ func (f *ProviderFactory) ValidateProviderConfig(provider string) error {
 	}
 	return nil
 }
+
+// GenerationRequest represents a request to generate content
+type GenerationRequest struct {
+	Prompt   string                 `json:"prompt"`
+	System   string                 `json:"system,omitempty"`
+	Metadata map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// GenerationResponse represents the response from a generation provider
+type GenerationResponse struct {
+	Content string `json:"content"`
+	Done    bool   `json:"done"`
+}
+
+// GenerationProvider defines the interface for content generation providers
+type GenerationProvider interface {
+	// GenerateContent generates content for the given prompt
+	GenerateContent(ctx context.Context, req GenerationRequest) (*GenerationResponse, error)
+
+	// GenerateContentStreaming generates content with streaming callback
+	GenerateContentStreaming(ctx context.Context, req GenerationRequest, callback func(chunk string, done bool)) error
+
+	// GetModel returns the model name used by this provider
+	GetModel() string
+
+	// GetProvider returns the provider name (openai, google)
+	GetProvider() string
+}
+
+// CreateGenerationProvider creates a generation provider based on configuration
+func (f *ProviderFactory) CreateGenerationProvider() (GenerationProvider, error) {
+	genCfg := f.config.Agents.Gen
+
+	switch genCfg.Provider {
+	case "openai":
+		return NewOpenAIGenProvider(genCfg)
+	case "google":
+		return NewGoogleGenProvider(genCfg)
+	default:
+		return nil, fmt.Errorf("unsupported generation provider: %s", genCfg.Provider)
+	}
+}
+
+// ValidateGenerationProviderConfig validates the configuration for a specific generation provider
+func (f *ProviderFactory) ValidateGenerationProviderConfig(provider string) error {
+	switch provider {
+	case "openai":
+		if f.config.Agents.Gen.Key == "" {
+			return fmt.Errorf("API key is required for OpenAI generation provider")
+		}
+		if f.config.Agents.Gen.Model == "" {
+			return fmt.Errorf("model is required for OpenAI generation provider")
+		}
+	case "google":
+		if f.config.Agents.Gen.Key == "" {
+			return fmt.Errorf("API key is required for Google generation provider")
+		}
+		if f.config.Agents.Gen.Model == "" {
+			return fmt.Errorf("model is required for Google generation provider")
+		}
+	default:
+		return fmt.Errorf("unsupported generation provider: %s", provider)
+	}
+	return nil
+}
