@@ -18,10 +18,12 @@ type EmbeddingRequest struct {
 
 // EmbeddingResponse represents the response payload for embedding generation
 type EmbeddingResponse struct {
+	Status    string    `json:"status,omitempty"`
 	Text      string    `json:"text"`
 	Embedding []float32 `json:"embedding"`
 }
 type EmbeddingError struct {
+	Status  string `json:"status,omitempty"`
 	Message string `json:"message,omitempty"`
 }
 
@@ -57,31 +59,24 @@ func NewEmbeddingHandler() (*EmbeddingHandler, error) {
 	}, nil
 }
 
-// GenerateEmbedding handles POST /api/v1/sse/embed with Server-Sent Events
+// GenerateEmbedding handles GET /api/v1/sse/embed with Server-Sent Events
 // @Summary Generate embeddings for given text with real-time SSE updates
 // @Description Generate embeddings using the configured AI provider with SSE streaming
 // @Tags embeddings
 // @Accept json
 // @Produce text/event-stream
-// @Param request body SSEEmbeddingRequest true "SSE Embedding request"
+// @Param text query string true "Text to generate embeddings for"
 // @Success 200 {object} SSEEmbeddingResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
-// @Router /api/v1/sse/embed [post]
+// @Router /api/v1/sse/embed [get]
 func (h *EmbeddingHandler) GenerateEmbedding(c *gin.Context) {
-	var req EmbeddingRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	// Get text from query parameter for SSE
+	text := c.Query("text")
+	if text == "" {
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Invalid request format",
-			"message": err.Error(),
-		})
-		return
-	}
-
-	if req.Text == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Text is required",
-			"message": "Please provide text to generate embeddings for",
+			"error":   "Text parameter is required",
+			"message": "Please provide text as query parameter: ?text=your text here",
 		})
 		return
 	}
@@ -94,23 +89,25 @@ func (h *EmbeddingHandler) GenerateEmbedding(c *gin.Context) {
 	c.Header("Access-Control-Allow-Headers", "Cache-Control")
 
 	// Generate embedding using the AI service
-	result, err := h.embeddingService.GenerateEmbedding(c.Request.Context(), req.Text)
+	result, err := h.embeddingService.GenerateEmbedding(c.Request.Context(), text)
 	if err != nil {
 		// Send error event
 		errorEvent := EmbeddingError{
+			Status:  "error",
 			Message: fmt.Sprintf("Failed to generate embedding: %v", err),
 		}
-		sendSSEEvent(c, "error", errorEvent)
+		sendSSEEvent(c, "message", errorEvent)
 		c.Writer.Flush()
 		return
 	}
 
 	// Send completion event with final result
 	completionEvent := EmbeddingResponse{
+		Status:    "completed",
 		Text:      result.Text,
 		Embedding: result.Embedding,
 	}
-	sendSSEEvent(c, "completed", completionEvent)
+	sendSSEEvent(c, "message", completionEvent)
 	c.Writer.Flush()
 }
 

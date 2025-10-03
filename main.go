@@ -190,9 +190,9 @@ func setupRoutes(router *gin.Engine) {
 		// SSE routes for real-time updates
 		sseRoutes := v1.Group("/sse")
 		{
-			sseRoutes.GET("/gen", sseGenerate)                       // Generate content with SSE
-			sseRoutes.GET("/tool", sseTool)                          // Use tool with SSE
-			sseRoutes.POST("/embed", embedHandler.GenerateEmbedding) // Generate embeddings with SSE
+			sseRoutes.GET("/gen", sseGenerate)                      // Generate content with SSE
+			sseRoutes.GET("/tool", sseTool)                         // Use tool with SSE
+			sseRoutes.GET("/embed", embedHandler.GenerateEmbedding) // Generate embeddings with SSE
 		}
 	}
 
